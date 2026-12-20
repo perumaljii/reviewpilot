@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from fastapi.security import HTTPAuthorizationCredentials
 
 from app.core.security import create_access_token, hash_password, verify_password
 from app.database.session import get_db
@@ -123,9 +124,11 @@ def login(
 )
 def logout(
     current_user: User = Depends(get_current_user),
-    token: str = Depends(oauth2_scheme),
+    credentials: HTTPAuthorizationCredentials = Depends(oauth2_scheme),
     db: Session = Depends(get_db),
 ) -> dict[str, str]:
+    
+    token: str = credentials.credentials
     payload: dict = jwt.decode(
         token,
         settings.SECRET_KEY,
