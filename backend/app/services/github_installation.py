@@ -73,3 +73,51 @@ def get_github_installation(
         raise ValueError("Installation does not belong to this GitHub App")
 
     return data
+
+
+
+
+def get_installation_repositories(
+    installation_id: int,
+) -> list[dict]:
+    access_token: str = create_installation_access_token(
+        installation_id
+    )
+
+    repositories: list[dict] = []
+    page: int = 1
+
+    headers: dict[str, str] = {
+        "Authorization": f"Bearer {access_token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+
+    with httpx.Client(timeout=15.0) as client:
+        while True:
+            response: httpx.Response = client.get(
+                f"{GITHUB_API_URL}/installation/repositories",
+                headers=headers,
+                params={
+                    "per_page": 100,
+                    "page": page,
+                },
+            )
+
+            response.raise_for_status()
+
+            data: dict = response.json()
+
+            page_repositories: list[dict] = data.get(
+                "repositories", []
+            )
+
+            repositories.extend(page_repositories)
+
+            if len(page_repositories) < 100:
+                break
+
+            page += 1
+
+    return repositories
+
