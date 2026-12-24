@@ -1,9 +1,10 @@
 import secrets
 import uuid
 import httpx
+import json
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -20,6 +21,11 @@ from app.models.repository import Repository
 from app.services.github_installation import get_installation_repositories
 from app.services.github_pull_request import get_repository_pull_requests
 from app.models.pull_request import PullRequest
+from app.services.github_webhook import verify_webhook_signature
+from app.models.webhook_event import WebhookEvent
+from sqlalchemy.exc import IntegrityError
+from app.workers.tasks.webhook_tasks import process_webhook
+
 
 
 router = APIRouter()
@@ -474,4 +480,64 @@ def sync_pull_requests(
         "created": created_count,
         "updated": updated_count,
     }
+    
+    
+    
 
+
+@router.post("/webhook")
+async def github_webhook(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    payload: bytes = await request.body()
+
+    signature: str | None = request.headers.get("X-Hub-Signature-256")
+
+    if not verify_webhook_signature(payload, signature):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid webhook signature",
+        )
+
+    delivery_id: str | None = request.headers.get("X-GitHub-Delivery")
+    event_name: str | None = request.headers.get("X-GitHub-Event")
+
+    if not delivery_id or not event_name:
+        raise HTTPException(
+            status_code=400,
+            detail="Missing GitHub webhook headers",
+        )
+
+    try:
+        webhook_payload: dict = json.loads(payload)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid webhook payload",
+        )
+
+    action: str | None = webhook_payload.get("action")
+
+    webhook_event = WebhookEvent(
+        delivery_id=delivery_id,
+        event_name=event_name,
+        action=action,
+        payload=webhook_payload,
+        status="pending",
+    )
+
+    db.add(webhook_event)
+
+    try:
+        db.commit()
+        db.refresh(webhook_event)
+
+    except IntegrityError:
+        db.rollback()
+        return {"message": "Webhook delivery already received"}
+
+    # Enqueue the background task after database commit
+    process_webhook.delay(str(webhook_event.id))
+
+    return {"message": "Webhook received successfully"}

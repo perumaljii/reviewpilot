@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     GITHUB_APP_ID: str
     GITHUB_APP_SLUG: str
     GITHUB_PRIVATE_KEY_PATH: Path
+    GITHUB_WEBHOOK_SECRET: str
+    CELERY_BROKER_URL: str
 
     model_config = SettingsConfigDict(
         env_file=BACKEND_DIR / ".env",
